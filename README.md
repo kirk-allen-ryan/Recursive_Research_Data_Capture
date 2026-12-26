@@ -1,1303 +1,777 @@
-# CAN1903 | Recursive Clinical Research Data Capture
+# Recursive Research Data Capture
 
-### Designing a research instrument for a clinical history whose structure cannot be known in advance
+### A clinical research instrument designed around the unpredictable complexity of patient histories
 
-> The limitations of a measurement instrument should not silently become limitations of the reality being measured.
+*The Capable Lieutenant — A professional memoir in problems solved*
 
----
-
-## Project overview
-
-CAN1903 is an experimental, metadata-driven clinical research data collection application developed in Claris FileMaker.
-
-The project originated through conversations with a clinical research team investigating treatment outcomes in patients with complex skeletal disorders, including osteogenesis imperfecta (OI).
-
-The research team encountered difficulties representing complex, variable-length patient histories within its existing REDCap implementation.
-
-The underlying problem was particularly interesting.
-
-An investigator could establish in advance which clinical questions needed to be answered. The investigator could not establish how many times each question would need to be asked, what subsequent questions might become relevant, or how deeply the resulting relationships might extend.
-
-I began exploring an alternative architecture in which the individual subject's clinical history would determine the eventual structure of the data collection instrument.
-
-CAN1903 was the result.
-
-**Project status:** Historical development prototype and architectural work sample.
-
-The accompanying Database Design Report documents the application architecture, relational model, scripts, calculations, interface components and configuration mechanisms.
-
-The application is presented for technical examination and discussion. It has not been established as a validated production research platform.
+**Platform:** Claris FileMaker Pro / FileMaker Go  
+**Development:** Approximately three weeks of evenings and weekends  
+**Status:** Historical working prototype — retrospective engineering reconstruction  
+**Clinical domain:** Pediatric orthopedic research
 
 ---
 
-## 1. The clinical problem
+## Sometimes the investigator needs to get down on the floor
 
-Consider a researcher investigating long-term outcomes following surgical treatment of a congenital skeletal disorder.
+Some of the children participating in this research were in wheelchairs. Interviews might take place in examination rooms, clinic waiting areas or child-life playrooms. An investigator might need to follow a child from one location to another, or simply sit down on the floor beside them.
 
-A relatively simple clinical question might be:
+The interview had to travel with the investigator.
 
-> Has the subject undergone previous orthopedic surgery?
+It also had to accommodate a clinical history that might be extraordinarily complicated, incompletely remembered and impossible to anticipate in its entirety when designing the research instrument.
 
-An affirmative response immediately creates additional information requirements.
+An international team of clinical investigators studying treatment outcomes in children with skeletal disorders approached me with a problem. They were having difficulty representing those histories within the research data collection environment available to them.
 
-- How many procedures?
-- At what age?
-- Which anatomical sites?
-- What intervention was performed?
-- Were implants used?
-- Were complications encountered?
-- What additional interventions became necessary?
-- What was the eventual outcome?
+I volunteered to investigate.
 
-The answers to these questions may themselves generate additional questions.
-
-A single patient may have undergone numerous surgical procedures over a period of years. Individual procedures may involve multiple anatomical sites, multiple implants, several complications and subsequent corrective interventions.
-
-Each subsequent intervention may introduce additional observations of its own.
-
-The eventual structure of the information varies substantially between subjects.
-
-### A hypothetical clinical history
-
-```text
-Research subject
-│
-├── Surgical procedure 1
-│   ├── Procedure date
-│   ├── Anatomical site 1
-│   │   ├── Implant 1
-│   │   └── Implant 2
-│   │
-│   ├── Anatomical site 2
-│   │   └── Implant 1
-│   │
-│   └── Complications
-│       ├── Complication 1
-│       │   ├── Corrective intervention
-│       │   └── Outcome
-│       │
-│       └── Complication 2
-│           ├── Intervention 1
-│           ├── Intervention 2
-│           └── Follow-up observations
-│
-├── Surgical procedure 2
-│   ├── Procedure date
-│   ├── Anatomical site
-│   └── No complications
-│
-├── Surgical procedure 3
-│   ├── Revision procedure
-│   ├── Implant replacement
-│   └── Additional observations
-│
-└── Additional procedures
-    └── Additional dependent observations
-```
-
-The investigator knows the categories of information required.
-
-The patient's history determines the number, arrangement and relationships of the observations.
-
-A research instrument intended to accommodate this population must preserve those relationships.
-
-A patient reporting three infections following twelve surgical procedures has supplied substantially less useful information if the investigator cannot associate each infection with the appropriate procedure, anatomical site, implant and subsequent treatment.
-
-The relationships are part of the clinical data.
+This repository documents what I discovered, what I built, and some of the engineering decisions that emerged along the way.
 
 ---
 
-## 2. The limitations of predetermined structure
+## The customer and the problem
 
-One approach to collecting variable-length histories is to anticipate a reasonable maximum number of occurrences and construct corresponding groups of fields.
+Consider two seemingly straightforward questions.
 
-For example:
+> How many orthopedic surgeries has your child undergone?
+>
+> Please describe each of them.
 
-```text
-Surgery_01_Date
-Surgery_01_Type
-Surgery_01_Complication_01
-Surgery_01_Complication_02
-Surgery_01_Complication_03
+The second question presents a considerable information management problem.
 
-Surgery_02_Date
-Surgery_02_Type
-Surgery_02_Complication_01
-Surgery_02_Complication_02
-Surgery_02_Complication_03
+Each surgery may have involved multiple anatomical sites, implants, complications and subsequent interventions. Each subsequent intervention may warrant additional investigation.
 
-...
+The number of occurrences is unknown. The depth of the resulting history is unknown. Much of the information solicited will depend upon answers that have yet to be supplied.
 
-Surgery_20_Date
-Surgery_20_Type
-Surgery_20_Complication_01
-Surgery_20_Complication_02
-Surgery_20_Complication_03
-```
+The investigators needed to describe a clinical history whose eventual structure could only be discovered through the interview itself.
 
-Conditional visibility can reduce the number of fields presented to the user.
+### The existing collection environment
 
-Repeating instruments can accommodate additional occurrences.
+My introduction to REDCap occurred through the implementation the investigators were using at the time.
 
-However, representing independently repeating structures within other repeating structures introduces additional design, navigation and relationship-management requirements.
+The instrument I examined employed predefined fields and conditional display logic to accommodate variations in patient history. Supporting repeated observations within that implementation required anticipating the maximum number of occurrences and constructing the corresponding response structures in advance.
 
-The complexity grows rapidly.
+Consider an illustrative example.
 
-Consider a hypothetical instrument allowing:
+| Design consideration | Quantity |
+|---|---:|
+| Maximum anticipated surgical procedures | 50 |
+| Observations collected per procedure | 20 |
+| Potential response fields | 1,000 |
+| Procedures reported by one participant | 3 |
+| Applicable response fields | 60 |
+| Unused capacity for that participant | 94% |
 
-- 20 surgical interventions.
-- 4 anatomical sites per intervention.
-- 3 implants per anatomical site.
-- 5 complications per implant.
-- 3 corrective interventions per complication.
+That example excludes complications, subsequent interventions and their associated observations.
 
-A fully expanded representation would anticipate 3,600 possible corrective intervention instances before accounting for the individual observations associated with each intervention.
+Conditional visibility made the instrument more manageable for the respondent. The underlying construction and analytical burdens remained.
 
-Most of those structures might remain unused for most subjects.
-
-A sufficiently complex history might still exceed an arbitrary design limit.
-
-The motivation for CAN1903 was to explore a different representation of this problem.
-
-### Design objective
-
-Allow the investigator to define a reusable set of questions, response behaviors and conditional relationships.
-
-Allow the data collection process to instantiate those structures as required by the individual subject.
-
-The research instrument should expand in response to information acquired during its own execution.
+These observations concern the particular implementation presented to me. They should not be interpreted as an assessment of every REDCap version, configuration or subsequent development.
 
 ---
 
-## 3. Core architectural principles
+## The problem downstream
 
-The design developed around several related principles.
+The investigators were understandably concerned with collecting their data. As their data science collaborator, I was also concerned with what they would eventually be able to do with it.
 
-| Principle | Design objective |
-| --- | --- |
-| Separation of definition and instance | Preserve a distinction between the instrument and the observations generated through its use |
-| Variable cardinality | Permit an observation structure to occur as many times as the subject's history requires, within practical system limits |
-| Conditional generation | Create subordinate structures when defined conditions are satisfied |
-| Recursive composition | Allow subordinate structures to generate additional subordinate structures |
-| Context preservation | Maintain the relationship between an observation and its specific parent instance |
-| Configurable behavior | Permit instrument construction through administrative configuration |
-| Temporal preservation | Retain previously recorded observations following correction |
-| Dependency management | Identify downstream observations affected by changes to parent responses |
-| Contextual navigation | Allow users to traverse complex response structures without losing their location |
-| Clinical fidelity | Preserve meaningful distinctions present in the information supplied by the subject |
+A research warehouse of this kind could support questions at several different levels of observation.
 
-The central distinction is between what an investigator defines and what an individual subject generates.
+| Research question | Unit of analysis |
+|---|---|
+| How many patients underwent five or more procedures? | Patient |
+| Which procedures were associated with subsequent complications? | Procedure |
+| Which complications required further intervention? | Complication |
+| How much time elapsed between interventions? | Interval |
+| Do identifiable populations exhibit similar treatment histories? | Patient trajectory |
 
----
+These questions may require substantially different analytical representations of the same clinical observations.
 
-## 4. Instrument definition versus execution
+Repeated fields embedded in wide, sparsely populated records introduce transformation requirements. Analysts may need to reshape observations, reconstruct relationships, generate features and maintain synchronization among derived datasets as corrections and exclusions occur.
 
-CAN1903 separates the administrative construction of a research instrument from its execution during a data collection event.
+I wanted to preserve the relationships between observations at the point of collection, before an analyst had to reconstruct them.
 
-### Administrative environment
-
-The instrument designer establishes:
-
-- Projects.
-- Sections.
-- Questions.
-- Response types.
-- Response labels.
-- Conditional relationships.
-- Trigger values.
-- Repetition behavior.
-- Array structures.
-- Presentation and navigation characteristics.
-
-### Data collection environment
-
-The investigator:
-
-- Selects or creates a subject.
-- Establishes a data collection event.
-- Selects the appropriate research instrument.
-- Records observations.
-- Follows conditionally generated branches.
-- Creates additional repetitions as necessary.
-- Reviews previously recorded responses.
-- Corrects information when required.
-
-```mermaid
-flowchart LR
-    subgraph Definition["Instrument definition"]
-        A[Project] --> B[Section]
-        B --> C[Question]
-        C --> D[Response definitions]
-        D --> E[Trigger conditions]
-        D --> F[Repetition rules]
-        D --> G[Array definitions]
-    end
-
-    subgraph Execution["Instrument execution"]
-        H[Subject] --> I[Event]
-        I --> J[Response instance]
-        J --> K[Recorded observation]
-        K --> L[Dependent response instances]
-        L --> M[Additional observations]
-    end
-
-    C -. Defines .-> J
-    E -. Governs .-> L
-    F -. Governs .-> L
-    G -. Governs .-> L
-```
-
-The administrative definitions describe the possible shape of an investigation.
-
-The resulting records describe the actual investigation of a particular subject.
-
-This separation permits multiple subjects to participate in the same research project while generating substantially different response structures.
+The opportunity extended beyond making the questionnaire easier to build.
 
 ---
 
-## 5. Application architecture
+## The design proposition
 
-The supplied FileMaker Database Design Report documents the following components.
+**Let the investigator define the questions. Let the patient's history determine the shape of the answers.**
 
-| Component | Count |
-| --- | ---: |
-| Base tables | 10 |
-| Relationships | 28 |
-| Layouts | 24 |
-| Scripts | 158 |
-| Custom functions | 133 |
-| Value lists | 20 |
-| Project records | 8 |
-| Section records | 17 |
-| Question records | 103 |
-| Label records | 798 |
-| Response records | 100 |
+I began with four requirements.
 
-These counts describe the recovered development artifact. They are provided to establish the scope of the application and facilitate technical examination.
+1. An investigator should be able to define a repeatable clinical concept once.
+2. A participant's response should be capable of initiating additional investigation.
+3. Subsequent observations should retain their relationships to the particular events that generated them.
+4. The resulting interview should remain navigable by someone who understands the clinical conversation without needing to understand its underlying data structure.
 
-They are not measures of application quality or production readiness.
-
-### Base tables
-
-| Table | Fields | Principal responsibility |
-| --- | ---: | --- |
-| `Person` | 15 | Research subject information |
-| `Event` | 12 | Individual data collection events |
-| `Project` | 20 | Research project configuration |
-| `Section` | 20 | Instrument organization |
-| `Question` | 60 | Primary question definitions and behavior |
-| `Labels` | 93 | Response definitions, subordinate structures and trigger behavior |
-| `Records` | 46 | Instantiated observations and response history |
-| `conditions` | 4 | Supporting conditional logic |
-| `Keys` | 10 | Supporting key structures |
-| `Packets` | 7 | Supporting record structures |
-
-### Conceptual relationship model
-
-```mermaid
-erDiagram
-    PERSON ||--o{ EVENT : participates
-    PROJECT ||--o{ SECTION : contains
-    SECTION ||--o{ QUESTION : contains
-    QUESTION ||--o{ LABEL : defines
-    LABEL ||--o{ LABEL : supports
-    EVENT ||--o{ RECORD : contains
-    QUESTION ||--o{ RECORD : instantiates
-    LABEL ||--o{ RECORD : instantiates
-    RECORD ||--o{ RECORD : generates
-```
-
-This diagram presents the conceptual organization of the application.
-
-The physical FileMaker relationship graph contains additional table occurrences supporting specific administrative, navigation, selection and response-processing contexts.
-
-The Database Design Report remains the authoritative source for the recovered physical implementation.
-
----
-
-## 6. When an answer becomes a question
-
-One of the more consequential design decisions involved the role of response labels.
-
-In a conventional questionnaire, a label may simply represent the human-readable description of an available answer.
-
-For example:
-
-```text
-Has the subject experienced postoperative complications?
-
-    [ ] Yes
-    [ ] No
-```
-
-In CAN1903, a response element can carry additional configuration governing what happens when it is selected.
-
-An answer may:
-
-- Record an observation.
-- Activate a subordinate question.
-- Generate a group of questions.
-- Present an array of related observations.
-- Allow additional repetitions.
-- Establish conditions for further branching.
-
-A subordinate response may possess equivalent capabilities.
-
-This explains a somewhat unusual characteristic of the database design.
-
-The `Question` table contains 60 fields.
-
-The `Labels` table contains 93.
-
-The response definition has responsibilities extending considerably beyond presentation.
-
-### Example
+The resulting prototype employed a configurable hierarchy of instrument definitions, conditional dependencies and independently instantiated response records.
 
 ```mermaid
 flowchart TD
-    A[Previous surgery?] --> B[No]
-    A --> C[Yes]
-
-    C --> D[Describe procedure]
-    D --> E[Complications?]
-
-    E --> F[No]
-    E --> G[Yes]
-
-    G --> H[Identify complication]
-    H --> I[Intervention required?]
-
-    I --> J[No]
-    I --> K[Yes]
-
-    K --> L[Describe intervention]
-    L --> M[Record outcome]
-    L --> N[Additional intervention]
-
-    H --> O[Additional complication]
-    D --> P[Additional procedure]
+    A[Project] --> B[Section]
+    B --> C[Question]
+    C --> D[Label]
+    D --> E{Label Type}
+    E -->|Target| F[Terminal observation]
+    E -->|Trigger| G{Condition satisfied?}
+    G -->|No| H[No additional inquiry]
+    G -->|Yes| I[Follow-up response structure]
+    I --> J[Subordinate Labels]
+    J --> E
 ```
 
-Each subordinate element remains associated with the particular response instance responsible for its creation.
-
-The same definitions can therefore be reused throughout a clinical history without losing the relationships among individual observations.
+The architecture permitted an investigator to construct increasingly complex investigative pathways through repeated application of a relatively small set of familiar operations.
 
 ---
 
-## 7. Recursive response processing
+## Development constraints
 
-The script architecture contains parallel processing pathways for primary questions and subordinate labels.
+This was a voluntary undertaking alongside my regular employment.
 
-### Question-level processing
+I had approximately three weeks of evenings and weekends to become familiar with the existing collection environment, understand the investigators' requirements, develop an alternative and prepare a working demonstration.
 
-```text
-5.000 Record Values From Question - SS Router
-5.001 Record Value From Question - Write
-5.002 Record Value From Question - Correct
-5.003 Record Value From Question - $add
-5.004 Record Values From Question Array Filter
-5.005 Record Values From Question Array Write
-5.006 Record Values From Question Array Correct
-5.007 Record Values From Question Array $add
-5.008 Record Value From Question - $is_package
-5.009 Record Value From Question - $is_array
-5.010 Release Globals From Question SS Router
-```
+The investigators were busy senior medical professionals distributed across multiple institutions and countries. Opportunities to obtain clarification were limited.
 
-### Label-level processing
+Their time was an important development constraint.
 
-```text
-6.000 Record Values From Label - SS Router
-6.001 Record Value From Label - Write
-6.002 Record Value From Label - Correct
-6.003 Record Value From Label - $add
-6.004 Record Values From Label Array Filter
-6.005 Record Values From Label Array Write
-6.006 Record Values From Label Array Correct
-6.007 Record Values From Label Array $add
-6.008 Record Value From Label - $is_package
-6.009 Record Value From Label - $is_array
-6.010 Release Globals From Label SS Router
-```
+I needed to arrive with a sufficiently complete representation of their instrument for them to evaluate its clinical utility.
 
-The symmetry reflects a design requirement.
+| Constraint | Design response |
+|---|---|
+| Limited development time | Rapid application development using familiar commercial tools |
+| Limited access to investigators | Independent requirements analysis and working demonstrations |
+| Existing clinic equipment | Intended operation on deployed iPads |
+| Intermittent connectivity | Provision for offline collection |
+| Geographically distributed research team | Portable, configured application files |
+| Unpredictable patient histories | Repeatable observations and conditional branching |
+| Future research requirements | Reusable instrument construction environment |
+| Downstream analytical requirements | Explicit relationships, identifiers and exportable observation records |
 
-A subordinate response element must be capable of supporting many of the same operations as the original question.
+The proposed implementation employed FileMaker Go, a freely available mobile runtime. A participating investigator could receive a configured solution file containing the research instrument and load it onto an existing device.
 
-Both pathways contain logic for:
-
-- Response capture.
-- Input validation.
-- Writing observations.
-- Correcting observations.
-- Evaluating trigger conditions.
-- Generating dependent records.
-- Processing response arrays.
-- Releasing temporary application state.
-
-A label can become the parent of another configured structure, allowing the resulting hierarchy to extend beyond the initial question.
-
-The recovered architecture demonstrates recursive composition of response structures.
-
-The maximum supported depth, performance characteristics and behavior under pathological configurations have not been independently established.
+This was a proposed distribution concept. Institutional deployment, synchronization, security and device management would have required additional engineering and authorization.
 
 ---
 
-## 8. Independent repetition at multiple levels
+# Building the instrument
 
-A central objective of the application was to distinguish repetition of an entire instrument from repetition of an individual element within that instrument.
+## An application for constructing applications
 
-Consider a subject with the following history:
+The shortest route to a demonstration would have been to construct the investigators' specific questionnaire and hard-code its dependencies.
 
-| Procedure | Complications | Corrective interventions |
-| --- | ---: | ---: |
-| Procedure A | 0 | 0 |
-| Procedure B | 3 | 5 |
-| Procedure C | 1 | 1 |
-| Procedure D | 0 | 0 |
+That seemed wasteful.
 
-The number of complications associated with Procedure B should have no effect on the number permitted beneath Procedure C.
+The underlying problem was likely to recur, both as the research protocol evolved and as other investigators encountered similar requirements.
 
-Similarly, the number of interventions associated with one complication should have no effect on another.
+I built an administrative environment that allowed an instrument designer to define much of the interview's behavior without writing application code.
 
-Supporting scripts include:
+In effect, the administrator constructs a small, domain-specific application through a visual interface.
 
-```text
-Create New Repetition From Question
+### The object hierarchy
 
-Create New Array-Repetition From Question
+| Object | Responsibility |
+|---|---|
+| **Project** | Defines a research instrument and its administrative context |
+| **Section** | Organizes related Questions |
+| **Question** | Establishes an entry point into an investigative pathway |
+| **Label** | Defines a response element and its potential downstream behavior |
+| **Trigger** | Initiates a conditional follow-up |
+| **Target** | Terminates a branch |
+| **Package** | Groups multiple subordinate observations under a common condition |
+| **Array** | Organizes related observations across Rows and Columns |
+| **Survey Event** | Represents an individual interview instance |
+| **Record** | Represents an instantiated response or response obligation |
 
-Create New Repetition From Label
-
-Create New Array-Repetition From Label
-```
-
-The design permits repetitions to originate at both primary and subordinate levels.
-
-### Definition reuse
-
-A single configured complication structure may be instantiated repeatedly.
-
-Each instance can retain:
-
-- Its parent record.
-- Its repetition number.
-- Its recorded value.
-- Its associated subordinate observations.
-- Its effective status.
-- Its location within the current investigation.
-
-The resulting structure is determined by the information being collected.
+Capitalization is deliberate. Question and Label have specific architectural meanings within this application.
 
 ---
 
-## 9. Response arrays and conditional behavior
+## The administrative interface
 
-Research instruments frequently require the collection of several related observations in a tabular arrangement.
+The administrative environment was intentionally restrained in its visual design.
 
-For example:
+Development effort was concentrated on instrument construction, logical behavior and the ability to navigate relationships among objects.
 
-| Medication | Dose | Route | Adverse reaction |
-| --- | ---: | --- | --- |
-| Medication A | 10 mg | Oral | No |
-| Medication B | 5 mg | IV | Yes |
-| Medication C | 20 mg | Oral | No |
+A master-detail interaction pattern was reused throughout the environment.
 
-An affirmative response associated with Medication B may require additional investigation.
-
-The resulting information must retain its relationship to Medication B.
-
-A subject-level indication that an adverse reaction occurred would lose an important part of the clinical history.
-
-CAN1903 includes administrative and response-processing mechanisms associated with array configuration, row selection, column definitions and conditional triggers.
-
-Representative scripts include:
+- Conditional formatting identifies the object currently in focus.
+- Status icons communicate the state of individual objects.
+- Controls appear according to selection, position and available operations.
+- Reordering preserves focus and recalculates displayed ordinal positions.
+- Object definitions open in additional windows, preserving the originating context.
+- Closing a subordinate window returns the administrator to the preceding level.
 
 ```text
-Load Array Control_1
-
-Create New Array-Repetition From Question
-
-Create New Array-Repetition From Label
-
-5.029 Add Array Point Trigger
-
-5.030 Remove Column SubType Trigger
-
-5.031 Load Row/Column Name from Column Mode Select
-
-5.032 Record Edits to Array Label Name
+Project Administration
+    └── Section Administration
+            └── Question Administration
+                    └── Label Administration
+                            └── Subordinate definitions
 ```
 
-The intended design supports conditional behavior originating within individual array structures.
+This approach reduced development time while allowing administrators to transfer familiarity acquired at one level to progressively more complicated construction tasks.
 
-The medication example illustrates the design objective. It is not a reproduced execution test of the recovered application.
+The objective was to minimize the number of interaction conventions an investigator needed to learn.
 
 ---
 
-## 10. Response identity and contextual integrity
+## Question — the gate
 
-A repeated question creates an important distinction between a question's identity and the identity of an answer.
+A Question establishes an entry point into the interview's underlying response structure.
 
-Consider the question:
+Its principal configuration parameters are:
 
-> Was an infection documented?
+| Parameter | Purpose |
+|---|---|
+| Control Type | Determines how information is solicited |
+| Required | Establishes a response obligation |
+| Repeating | Permits additional independently addressed occurrences |
 
-That same question may occur many times during a single research interview.
+The administrator can also specify sequencing, descriptive information and contextual assistance.
 
-The answer has limited meaning without its surrounding context.
+### Available response controls
 
-Which procedure?
+| Control Type | Intended behavior |
+|---|---|
+| Text | Short or extended free-text response |
+| Number | Numeric entry with an appropriate device keyboard |
+| Date | Calendar selection with variable date specificity |
+| Dropdown | Single selection from a compact list |
+| Radio Button | Single selection from simultaneously displayed alternatives |
+| Check Box | Multiple selections |
+| Portal Display | Scrollable single- or multiple-selection list |
+| Media | Photographic response using the device camera |
+| Array | Matrix of observations organized into Rows and Columns |
+| Package | Conditional activation of multiple subordinate observations |
 
-Which anatomical site?
+Package is available within the reflex architecture. At the Question level, an administrator can already create additional independent Questions.
 
-Which implant?
-
-Which follow-up interval?
-
-The `Records` architecture includes fields supporting the preservation of this context.
-
-| Field | Responsibility |
-| --- | --- |
-| `Parent_record_fk` | Association with the parent response instance |
-| `Repetition_Number` | Identification of repeated occurrences |
-| `Record_Value` | Recorded observation |
-| `Record_Code` | Encoded response information |
-| `Record_Media` | Associated media |
-| `Record_Status` | Current lifecycle state |
-| `Valid_From` | Beginning of effective record interval |
-| `Valid_To` | End of effective record interval |
-| `Record_Comment` | Additional record information |
-| `Imprecise_Date` | Accommodation of incomplete temporal information |
-| `Show` | Display eligibility |
-| `Nav` | Navigation eligibility |
-
-### Illustrative record representation
-
-| Record ID | Parent ID | Observation | Value |
-| --- | --- | --- | --- |
-| 100 | — | Procedure | Femoral intervention |
-| 101 | 100 | Complication | Infection |
-| 102 | 101 | Treatment | Antibiotic therapy |
-| 103 | 101 | Follow-up | Resolved |
-| 104 | 100 | Complication | Mechanical failure |
-| 105 | 104 | Treatment | Revision |
-| 106 | — | Procedure | Tibial intervention |
-| 107 | 106 | Complication | None reported |
-
-The example illustrates why relationships between individual observations are essential.
-
-A flat collection of answers might preserve every observed value while losing the clinical history those values collectively describe.
+The original embedded documentation also describes automatic substitution of a scrollable Portal Display when a selection list exceeds the capacity of its conventional presentation control.
 
 ---
 
-## 11. Navigation through variable-depth structures
+## Label — the fundamental branching element
 
-A configurable response hierarchy introduces a human-factors problem.
+Every response is associated with a Label.
 
-The investigator must be able to descend through several levels of conditional information, complete a subordinate structure and return to the appropriate location.
+Even a simple free-text Question requires a Label. A multiple-selection Question may have many.
 
-The relevance of a question may be obvious to the application while becoming increasingly difficult for the human operator to reconstruct.
+A Label can possess a respondent-facing name and an optional Alias or Code intended for downstream analytical use.
 
-The application includes dedicated navigation scripts.
+| Respondent-facing Label | Illustrative analytical Alias |
+|---|---|
+| Left thigh bone | `FEMUR_L` |
+| Right thigh bone | `FEMUR_R` |
+| I don't remember | `UNKNOWN` |
+| None of these | `NONE` |
+
+The two audiences have different vocabularies. The participant should encounter language appropriate to their understanding. The analyst benefits from consistent identifiers.
+
+### Target and Trigger
+
+Every Label is assigned a structural role.
+
+| Property | Target | Trigger |
+|---|:---:|:---:|
+| Represents a response element | Yes | Yes |
+| Terminates its branch | Yes | No |
+| Permits subordinate Labels | No | Yes |
+| Requires subordinate Labels | No | Yes |
+| Initiates additional investigation | No | Conditionally |
+
+Changing a Label from Target to Trigger reveals additional configuration controls.
+
+These include the triggering condition, comparison value where applicable, follow-up message, Control Type, required status and repeating behavior.
+
+The administrator is constructing a conditional expression through the interface.
 
 ```text
-Nav to Reflex Label From Question
-
-Nav to Reflex Array From Question
-
-Nav to Reflex Label From Label
-
-Nav to Reflex Array From Label
-
-Nav backwards from triggered labels
+Source:       Saved text response
+Condition:    Contains
+Value:        "text"
+Action:       Activate follow-up observations
 ```
 
-A global navigation variable maintains contextual path information.
-
-```text
-$$path
-```
-
-Record identifiers are accumulated during navigation through subordinate structures.
-
-The intended behavior resembles a breadcrumb stack.
-
-```text
-Subject
-  → Event
-    → Procedure 3
-      → Complication 2
-        → Intervention 1
-          → Follow-up observation
-```
-
-Returning from the follow-up observation should restore the appropriate intervention context.
-
-The operator should not have to reconstruct the hierarchy from memory.
-
-This consideration becomes increasingly important when interviews are lengthy, interrupted or conducted across multiple sessions.
+Because subordinate Labels may themselves be configured as Triggers, the instrument can develop recursively.
 
 ---
 
-## 12. The harder problem — correcting the past
+## Packages — when one answer generates several questions
 
-Generating a branching response structure is only part of the problem.
+A single clinical event rarely generates a single research observation.
 
-The more consequential design challenge arises when a previously recorded observation changes.
+Learning that a child underwent surgery might establish the need to document its date, anatomical location, indication, technique and outcome.
 
-Consider a researcher reviewing an interview during which the following sequence occurred.
+A Package allows the investigator to define a collection of subordinate observations that become active together when a specified condition is satisfied.
 
-```text
-Previous surgery?
-    Yes
-        Procedure recorded
-            Complication recorded
-                Intervention recorded
-                    Follow-up recorded
-```
-
-The investigator subsequently discovers that the original procedure was attributed to the wrong subject, the wrong encounter or the wrong point in the subject's history.
-
-The parent observation requires correction.
-
-What should happen to its descendants?
-
-Deleting everything introduces the possibility of losing historically significant information.
-
-Leaving everything active introduces the possibility of retaining observations that are no longer applicable to the current record.
-
-Rebuilding every dependent structure introduces unnecessary work when portions of the original information remain valid.
-
-The application explicitly acknowledges this problem.
-
-One of the original correction dialogs reads:
-
-> You've changed your recorded answer - this could affect the logic for follow-up questions...continue?
-
-### Comparing previous and current conditions
-
-The recovered scripts evaluate previously active and currently applicable trigger conditions.
-
-Relevant variables include:
+An illustrative instrument might develop as follows.
 
 ```text
-$triggered_now_label_pk
-$triggered_prev_value_pk
-$add
-$switch
-$kill
+Has the patient undergone surgery?
+│
+├── No [Target]
+│
+└── Yes [Trigger → Package]
+    │
+    ├── Date of procedure
+    ├── Procedure classification
+    ├── Anatomical location
+    ├── Surgical indication
+    │
+    └── Complications [Trigger → Package]
+        │
+        ├── Classification
+        ├── Date of onset
+        ├── Severity
+        │
+        └── Additional intervention [Trigger]
+            ├── Procedure
+            ├── Date
+            └── Outcome
 ```
 
-These mechanisms reflect three principal cases.
+The investigator defines the clinical relationships. The interview instantiates the observations applicable to the participant.
 
-| Previous condition | Current condition | Intended operation |
-| --- | --- | --- |
-| Inactive | Active | Generate required subordinate records |
-| Active | Active | Preserve applicable dependent records and update associations |
-| Active | Inactive | Retire dependent observations |
+Repeatability permits additional occurrences without requiring the instrument designer to anticipate their final number.
 
-A fourth condition, inactive before and after the correction, requires no new dependent structure.
+---
+
+## Arrays — defining dimensional relationships
+
+Arrays provide a compact mechanism for collecting a common set of attributes across multiple observations.
+
+| Anatomical location | Fracture | Surgery | Implant | None |
+|---|:---:|:---:|:---:|:---:|
+| Left femur | ✓ | ✓ | ✓ | |
+| Right femur | ✓ | | | |
+| Left tibia | | | | ✓ |
+
+The administrator defines the Rows and Columns independently. The application reproduces the common Column controls across the Rows.
+
+A matrix containing 20 Rows and 10 Columns can therefore be described through 30 dimensional definitions supporting 200 potential intersections.
+
+### Constructing an Array
+
+The interface gradually exposes additional functionality as the Array acquires its constituent elements.
+
+1. The first dimensional definition establishes a Row.
+2. Subsequent definitions may establish additional Rows or Columns.
+3. Row selection mode suppresses Column controls during Row manipulation.
+4. Column selection identifies the corresponding Column across every Row.
+5. Context-sensitive controls permit editing and reordering.
+6. An independent lock protects the configured Array from inadvertent modification.
+
+Reordering a Column preserves its selection and updates its displayed sequence across the Array.
+
+The scope of an operation is visible to the administrator before the operation is performed.
+
+### Coordinate-specific reflexes
+
+An Array originating at the Question level can initiate reflexes from individual coordinates.
+
+Arrays introduced through subordinate Labels terminate their respective branches.
+
+This was a deliberate architectural limitation.
+
+An unrestricted combination of multidimensional branching, repeatability and recursion introduced considerable implementation and validation complexity. It also complicated the determination of where an interviewer should go when selecting **Next** or **Back**.
+
+An instrument capable of representing an extraordinarily complicated clinical history would have little practical value if the investigator became lost inside it.
+
+---
+
+## Helping investigators build valid instruments
+
+Giving investigators the ability to construct conditional dependencies also gives them the opportunity to construct logically defective instruments.
+
+The administrative environment incorporated several mechanisms intended to reduce that risk.
+
+- Incomplete configuration requirements receive visual emphasis.
+- Contextual Help explains available operations and their consequences.
+- Required subordinate objects are identified as construction proceeds.
+- Invalid movement operations are suppressed.
+- Objects can be protected against inadvertent revision.
+- Retirement allows definitions to be withdrawn without ordinary deletion.
+- Internal development notes are maintained separately from respondent-facing assistance.
+
+### Designing for interrupted work
+
+An investigator may be called away. A browser session may terminate unexpectedly. Another administrator may subsequently inherit the unfinished work.
+
+I considered enforcing immediate completion through restrictive navigation or automatic removal of incomplete definitions.
+
+Both approaches risked frustrating the administrator or destroying legitimate work in progress.
+
+Instead, the design permitted incomplete definitions to persist while preventing an unresolved configuration from becoming active.
+
+Configuration readiness propagated through the instrument hierarchy. A consistency-checking routine was designed to locate the first offending element and navigate the administrator directly to it.
+
+If the application knows where the problem is, the customer should not have to go looking for it.
+
+### Designing for inheritance
+
+Application dialogs incorporated identifiable script numbers and descriptive script names.
+
+A support request accompanied by a screenshot could therefore provide an unfamiliar analyst with a direct starting point for investigation.
+
+I anticipated that responsibility for maintaining the application might eventually pass to somebody I would never meet.
+
+---
+
+# Conducting the interview
+
+## The investigator's environment
+
+The administrative interface was designed for constructing instruments at a workstation.
+
+The interview environment was designed for an investigator holding an iPad while conducting a clinical conversation.
+
+Its presentation emphasized:
+
+- Portrait orientation.
+- Large, separated touch controls.
+- High-contrast visual elements.
+- Persistent identification of the working context.
+- Limited exposure to administrative complexity.
+- Context-dependent presentation of response controls.
+
+The broader concept accommodated both self-directed web participation and investigator-guided collection. The implementation documented here concentrated on the latter.
+
+Every unnecessary interaction with the application represented a potential interruption in the conversation between investigator and participant.
+
+---
+
+## Subject, Project and Survey Event
+
+These were represented as distinct concepts.
+
+The investigator begins by finding or creating a Subject.
+
+The subsequent screen presents existing Survey Events alongside available active Projects. When no prior events exist, the empty record display is replaced with an explanation and instructions for initiating an interview.
+
+Project descriptions are available directly from the selection screen.
+
+This small accommodation reflects the practical reality that investigators may encounter similarly named projects or successive instrument versions. They should be able to verify the purpose of an instrument before initiating an interview.
+
+The architecture was intended to accommodate multiple research initiatives and repeated encounters without embedding a particular study permanently into the application.
+
+---
+
+## Managing an interview of unknown length
+
+At initialization, a script examines the instrument definition and creates empty records for required observations.
+
+Additional records are instantiated as responses activate reflexes or the investigator requests additional occurrences of repeatable elements.
+
+The interview therefore acquires its final structure progressively.
+
+This presents a problem for conventional progress indicators. An interviewer's perfectly productive answer may increase the number of outstanding questions considerably.
+
+Rather than relying exclusively on a fixed denominator, the application communicates outstanding response obligations at the originating Question.
+
+| Indicator | Meaning |
+|---|---|
+| Checkmark | No empty, active response records remain beneath the gate |
+| Hourglass | Number of outstanding active response records |
+| Repeat indicator | Number of instantiated repeating branches, where applicable |
+| Section status | Aggregate completion state |
+
+An investigator returning to an interrupted interview can identify unfinished areas without traversing the entire response structure.
+
+---
+
+## Turning a tree into a conversation
+
+The instrument designer experiences the research protocol as a hierarchy.
+
+The investigator conducting an interview experiences it as a sequence of conversations.
+
+Reconciling those perspectives was one of the more consequential design challenges.
+
+Each originating Question opens a Question Manager containing two principal contexts:
+
+1. The originating Question and its response controls.
+2. The reflex inquiries generated by the particular occurrence currently in focus.
+
+A common FileMaker layout houses the various response components within a slide control. The application reveals the appropriate presentation environment for the observation being collected.
+
+Reflex inquiries are presented through a subordinate management window with their own navigation behavior.
+
+An investigator following a complicated surgical history might find themselves several layers removed from the observation that initiated the discussion.
+
+I wanted them to be able to come back up for air.
+
+Closing the subordinate window returns the investigator to a familiar point of reference, where they can review the originating response, examine the generated inquiries and resume their investigation.
+
+---
+
+## Accommodating imperfect recollection
+
+A parent might remember that their child underwent surgery in 2009 without remembering the month or day.
+
+That recollection has research value.
+
+I didn't want the limitations of a calendar widget to improve the parent's memory.
+
+The Date control therefore accommodated three degrees of specificity.
+
+| Available information | Representation |
+|---|---|
+| Exact date | `03/17/2009` |
+| Month and year | `03/??/2009` |
+| Year only | `??/??/2009` |
+
+The surviving record export demonstrates that date specificity was retained independently of the underlying date value.
+
+That distinction must survive subsequent analytical transformations. Otherwise, a placeholder month or day could be mistaken for an observed clinical fact.
+
+---
+
+## Accommodating the answer that doesn't fit
+
+A participant may decline to answer. They may need to consult a medical record. Their recollection may fall outside the available choices.
+
+A required response should not compel an investigator to manufacture information simply to advance through the instrument.
+
+The **Convert to comment** control allows a structured observation to be replaced with a textual explanation.
+
+The application can subsequently restore the appropriate presentation environment according to the saved response type.
+
+This design distinguishes the obligation to account for an inquiry from the ability to supply a particular kind of answer.
+
+One surviving development build clears working Array selections when a conversion is reversed. The intended behavior was to restore the previously validated selections when an uncommitted conversion was canceled. This is among the implementation differences requiring further reconciliation across archived versions.
+
+---
+
+# Preserving the history of an interview
+
+An interview might extend across several encounters. Participants might return with additional documentation, correct a previous recollection or discover information unavailable during the original discussion.
+
+Individual responses were timestamped upon validation.
+
+When revisited, previously validated responses were used to repopulate the appropriate controls. A **Valid From** indicator communicated when the observation had been established.
+
+The investigator could recover both the substance and the chronology of the preceding conversation.
+
+### What happens when an earlier answer changes?
+
+This becomes particularly interesting when an originating response has already generated additional validated observations.
+
+Consider the following sequence reconstructed from an archived test dataset.
+
+| Time | Address | Activity |
+|---|---|---|
+| 12:02:47 | 2.1 | Affirmative response validated |
+| 12:03:03 | 2.1.1 | First-generation reflex validated |
+| 12:03:21 | 2.1.1.1 | Second-generation reflex validated |
+| 12:04:05 | 2.1 | Originating response corrected to negative |
+
+The resulting historical records exhibit the following effective periods.
+
+| Observation | Valid From | Effective Until |
+|---|---|---|
+| Original response | 12:02:47 | 12:04:05 |
+| First descendant | 12:03:03 | 12:04:05 |
+| Second descendant | 12:03:21 | 12:04:05 |
+| Replacement response | 12:04:05 | Open-ended |
+
+All three superseded observations retain their original values and relationships. They share a termination timestamp and the recorded disposition `Parent Record Corrected`.
+
+The replacement observation becomes effective at that same instant.
 
 ```mermaid
 flowchart TD
-    A[Previously recorded answer] --> B[Corrected answer]
-    B --> C[Compare previous and current trigger conditions]
-
-    C --> D[Newly applicable]
-    C --> E[Still applicable]
-    C --> F[No longer applicable]
-    C --> G[Unchanged and inactive]
-
-    D --> H[Create subordinate records]
-    E --> I[Preserve applicable observations]
-    F --> J[Retire affected records]
-    G --> K[No additional action]
-
-    J --> L[Evaluate dependent descendants]
-    L --> M[Update active record hierarchy]
-    H --> M
-    I --> M
-    K --> M
+    A[Original response] --> B[First reflex]
+    B --> C[Second reflex]
+    A --> D[Originating answer corrected]
+    D --> E[Original branch superseded]
+    D --> F[Replacement response effective]
+    E --> G[Historical observations retained]
 ```
 
-The objective is to preserve relevant observations while maintaining consistency between the current answers and the structures those answers support.
+This surviving transaction provides evidence of effective-dated record versioning and cascading invalidation of dependent observations.
 
-This behavior warrants particular examination in any subsequent functional validation.
+It does not establish the completeness of a production-grade audit trail or the handling of every possible revision scenario.
 
 ---
 
-## 13. Temporal record management
+## Three dimensions of observation identity
 
-The response architecture incorporates effective timestamps and record status.
+The surviving data model distinguishes several properties that are easily conflated in questionnaire exports.
 
-The recovered script logic indicates the following record lifecycle.
+| Dimension | Research significance |
+|---|---|
+| Structural identity | Where the observation belongs in the instrument definition |
+| Instance identity | Which particular occurrence and ancestry generated it |
+| Temporal identity | When the observation was considered valid |
 
-| Status | Interpretation |
-| ---: | --- |
-| 1 | Created, awaiting response |
-| 2 | Active recorded observation |
-| 3 | Retired or superseded observation |
+Machine-readable identifiers coexist with hierarchical addresses, replicate paths, descriptive information, response values and temporal metadata.
 
-When an existing response is corrected, the application contains logic for retiring the original version.
-
-Conceptually:
+An illustrative repeated structure looks like this.
 
 ```text
-Original observation
-
-    Valid_To        = Current timestamp
-    Record_Status   = 3
-    Record_Comment  = "Corrected"
-    Show            = Inactive
-    Nav             = Inactive
+Originating observation
+│
+├── Occurrence 1
+│   └── Dependent observation 1.1
+│
+└── Occurrence 2
+    └── Dependent observation 2.1
 ```
 
-A replacement observation receives a new effective interval.
+The relationships are represented through record identifiers independently of the displayed numbering.
 
-```text
-Replacement observation
-
-    Valid_From      = Current timestamp
-    Valid_To        = 12/31/2100 11:59:59 PM
-    Record_Status   = 2
-    Show            = Active
-    Nav             = Active
-```
-
-The distant future timestamp represents an open effective interval in the recovered implementation.
-
-### Illustrative history
-
-| Observation | Value | Valid from | Valid to | Status |
-| --- | --- | --- | --- | --- |
-| Original | Yes | T1 | T2 | Retired |
-| Correction | No | T2 | Open | Active |
-
-This approach permits a distinction between the information previously recorded and the information currently considered active.
-
-Preserving historical information is especially important when clinical interpretations evolve or retrospective documentation requires correction.
-
-### Important limitation
-
-Temporal record preservation is one component of research data integrity.
-
-A complete regulatory audit trail would require additional controls governing attribution, authorization, timestamps, record modification, audit accessibility, reason capture and protection against alteration.
-
-Regulatory compliance has not been established for this prototype.
+That distinction is important when an analyst needs to associate a complication with a particular surgery rather than merely establish that both occurred somewhere in a patient's history.
 
 ---
 
-## 14. Cascading invalidation of dependent records
+## Evidence from the surviving Records table
 
-One of the original application scripts carries a somewhat informal name.
+A retrospective examination of one archived development instance identified the following:
 
-```text
-7.000 Whack Orphan Records
-```
+| Characteristic | Observed |
+|---|---:|
+| Total records | 141 |
+| Exported fields | 45 |
+| Unique record identifiers | 141 |
+| Projects represented | 4 |
+| Distinct Question identifiers | 45 |
+| Populated response fields | 42 |
+| Empty response fields | 99 |
+| Explicit parent-record references | 14 |
+| Unresolved parent-record references | 0 |
 
-Its responsibility concerns a serious information integrity problem.
+The export contains examples of repeated reflexes, independently addressed descendants, Array responses, date specificity and historical corrections.
 
-A correction may invalidate an immediate subordinate record.
+Array observations are represented at the Row level, with selected Column indices capable of occupying a multivalued field. This is economical for collection, although some analytical applications require subsequent normalization.
 
-Retiring that subordinate record may invalidate additional observations associated with it.
+The database was intended to preserve sufficient information for analysts to derive representations appropriate to their particular research questions.
 
-Those observations may themselves possess descendants.
-
-The recovered script repeatedly searches for active records whose parent relationships are no longer valid.
-
-### Simplified pseudocode
-
-```text
-REPEAT
-
-    Find active records
-    where Orphan_Record = 1
-
-    IF no qualifying records remain
-        EXIT
-
-    FOR EACH qualifying record
-
-        Set Valid_To to current timestamp
-
-        Set Record_Status to 3
-
-        Set Record_Comment to
-            "Parent Record Corrected"
-
-        Remove from active display
-
-        Remove from active navigation
-
-    END FOR
-
-END REPEAT
-```
-
-The repeated evaluation is intentional.
-
-A single pass may identify only the first generation of invalidated observations.
-
-Subsequent passes can identify additional descendants whose parent records have recently become inactive.
-
-### Illustrative correction
-
-```mermaid
-flowchart TD
-    A[Original affirmative response] --> B[Dependent observation]
-    B --> C[Dependent intervention]
-    C --> D[Dependent follow-up]
-
-    E[Corrected negative response] -. supersedes .-> A
-
-    A -. retirement affects .-> B
-    B -. retirement affects .-> C
-    C -. retirement affects .-> D
-
-    style E fill:#d9ead3,stroke:#38761d,color:#000
-    style A fill:#f4cccc,stroke:#990000,color:#000
-    style B fill:#f4cccc,stroke:#990000,color:#000
-    style C fill:#f4cccc,stroke:#990000,color:#000
-    style D fill:#f4cccc,stroke:#990000,color:#000
-```
-
-The intended result is a consistent active hierarchy accompanied by retained historical observations.
-
-This is a form of cascading logical invalidation.
-
-The implementation requires further testing to establish termination, transaction safety, performance and correct behavior across complex hierarchies.
+The archived export is a development artifact. Its limited size and composition do not establish performance, referential integrity under all conditions or suitability for production research.
 
 ---
 
-## 15. Imprecise clinical dates
+# Demonstration and institutional outcome
 
-Retrospective clinical investigations introduce an additional problem.
+## Fifteen minutes
 
-Subjects frequently remember events without remembering their exact dates.
+I was given approximately fifteen minutes to demonstrate the application to the investigators through Microsoft Teams.
 
-Examples include:
+By then, I had constructed their proposed research instrument in its entirety.
 
-- Surgery sometime in 2014.
-- A fracture during the summer of a particular year.
-- Treatment beginning around the age of seven.
-- An intervention performed during early childhood.
+The demonstration concentrated on the behaviors that had presented difficulties in their existing collection environment. I also distributed representative CSV reports generated from simulated interview records so the investigators could examine the proposed analytical output.
 
-A collection instrument that requires a complete calendar date may pressure the investigator to introduce precision that the original information does not possess.
+The investigators subsequently sought institutional support for the application.
 
-The recovered application includes an `Imprecise_Date` field and associated response-processing logic.
+They were unsuccessful.
 
-This reflects an intention to accommodate uncertainty in historical clinical information.
+The organization identified substantial considerations surrounding validation, training, risk management, research oversight, maintenance, ownership and intellectual property.
 
-The full behavior of incomplete date representation, validation and downstream export requires examination.
-
-The broader design principle is important.
-
-The precision of stored information should remain consistent with the precision of the available evidence.
+These were legitimate concerns. The prototype was never adopted as an institutional research platform.
 
 ---
 
-## 16. The administrative environment
+## What I was trying to demonstrate
 
-CAN1903 includes an administrative interface intended to support the construction and maintenance of research instruments.
+I had anticipated that outcome.
 
-The Database Design Report documents scripts associated with:
+I was a volunteer with a full-time job, an off-the-shelf application development environment, a freely available mobile runtime and approximately three weeks of evenings and weekends.
 
-- Project creation.
-- Section creation.
-- Question configuration.
-- Label construction.
-- Subordinate label construction.
-- Reordering.
-- Control selection.
-- Trigger definition.
-- Trigger validation.
-- Repetition configuration.
-- Array configuration.
-- Row and column definition.
-- Navigation between administrative levels.
+I had an opportunity to explore whether a structural limitation affecting an important research initiative could be overcome with those resources.
 
-The objective was to allow investigators or designated administrators to configure research instruments without repeatedly modifying the underlying database schema.
+I also had a professional interest in establishing relationships with people whose work I admired and with whom I hoped to collaborate in the future.
 
-### Configuration changes and downstream consequences
+What interested me was the distance between the professional software developer and the clinical investigator sitting on the floor of a hospital playroom, conducting an interview with a child in a wheelchair.
 
-The application also contains warnings concerning changes to previously established conditional structures.
+Each possesses considerable expertise. Each understands constraints that may be largely invisible to the other.
 
-One administrative warning states:
+I had spent enough of my professional life in both environments to believe that I had something useful to contribute to their conversation.
 
-> Remove Trigger? Dependent structures will be orphaned…continue?
-
-Other warnings address changes to control types and the potential consequences for subordinate structures.
-
-These dialogs reflect an important distinction between editing a questionnaire and modifying the definition of an executing information system.
-
-Once an instrument has generated recorded observations, changes to its definition may affect the interpretation of existing information.
-
-A production implementation would require explicit instrument versioning, migration rules and defined restrictions on changes to active research protocols.
+A working prototype seemed like a good way to introduce myself.
 
 ---
 
-## 17. Technology selection
+## Planting a seed
 
-### Claris FileMaker
+It is difficult to ask people to reconsider an established limitation when the alternative exists only as an idea.
 
-FileMaker provided a development environment in which relational modeling, graphical interface construction, scripting, calculations and application state management could be explored together.
+It becomes considerably easier when they can watch their own research instrument doing something they had understood to be impractical, and then examine the data it produces.
 
-For an independent developer investigating the interaction between clinical requirements and information architecture, the platform offered several practical advantages:
+A professional engineering team could have discarded every line of my implementation while retaining the benefit of the requirements discovery, interaction design, data modeling and clinical workflow exploration that went into it.
 
-- Rapid construction of working interfaces.
-- Immediate evaluation of relational structures.
-- Integrated scripting and calculation environments.
-- Interactive exploration of user workflows.
-- Efficient modification of provisional designs.
-- Generation of detailed Database Design Reports.
+I wanted the investigators to leave that meeting with a slightly larger imagination about what they could reasonably ask of their technology.
 
-The platform allowed attention to remain focused on the behavior of the research instrument.
+Whether the demonstration influenced subsequent institutional decisions is unknown to me.
 
-The underlying architectural concepts are transferable to other development environments.
-
-They include:
-
-- Metadata-driven form construction.
-- Hierarchical response instances.
-- Conditional evaluation.
-- Dynamic record creation.
-- Effective-dated observations.
-- Dependency management.
-- Context-preserving navigation.
-
-### Historical implementation considerations
-
-The recovered application also contains characteristics that warrant reconsideration during any contemporary redevelopment.
-
-These include:
-
-- Extensive use of global application variables.
-- Parallel processing pathways for similar operations.
-- Layout-dependent scripting.
-- Script-driven navigation.
-- Repeated searches during dependency evaluation.
-- A substantial custom function library.
-
-These mechanisms should be examined in the context of concurrency, testing, maintainability and application scale.
+I hope it planted a seed.
 
 ---
 
-## 18. Repository contents and technical examination
+# Retrospective engineering assessment
 
-The principal surviving technical artifact is a FileMaker Database Design Report.
+## Known limitations
 
-The DDR provides an inspectable representation of the application's internal structure without requiring a running FileMaker installation.
+This repository preserves a historical prototype. Considerable additional work would have been necessary before institutional deployment could responsibly have been considered.
 
-The recovered report directory contains:
+Areas requiring further development or independent evaluation include:
 
-```text
-CAN1903Home2_ddr/
-├── index.html
-├── CAN1903Home2.html
-├── CAN1903Home2_n.html
-└── Styles.css
-```
+- Authentication, authorization and protection of research information.
+- Device provisioning, distribution and offline synchronization.
+- Concurrent editing and conflict resolution.
+- Instrument version management following enrollment.
+- Referential integrity during structural revisions.
+- Validation of recursive dependencies and navigation behavior.
+- Recovery from interrupted transactions.
+- Accessibility and reliance on color-coded indicators.
+- Export normalization and analytical documentation.
+- Performance under substantially larger workloads.
+- Formal software validation, research governance and operational support.
 
-### Viewing the report
+### Observed defects in surviving artifacts
 
-Download the repository and preserve the directory structure.
+The reconstruction has also identified specific implementation issues.
 
-Open the report's `index.html` in a local browser.
+- Incomplete hierarchical address calculations in one archived build.
+- Inconsistent restoration of working Array selections following canceled response conversion.
+- An inconsistent expiration-date sentinel in exported records.
+- Unresolved calculated values in portions of the development export.
+- Validation messages that would benefit from more specific remediation guidance.
 
-The primary report can also be examined directly through `CAN1903Home2.html`.
+These findings are retained as part of the engineering record.
 
-GitHub's standard source viewer may display the underlying HTML instead of rendering the original report interface.
+## Development history
 
-### Suggested examination sequence
+Development proceeded through successive clones of the application. Earlier versions were deliberately retained to preserve implementation decisions and permit subsequent comparison.
 
-| Step | DDR component | What to examine |
-| ---: | --- | --- |
-| 1 | Tables | Separation of instrument definitions and observations |
-| 2 | Fields | Question, Labels and Records structures |
-| 3 | Relationships | Context-specific table occurrences |
-| 4 | Layouts | Administrative and data collection interfaces |
-| 5 | Question scripts | Primary response processing |
-| 6 | Label scripts | Subordinate response processing |
-| 7 | Repetition scripts | Independent creation of response instances |
-| 8 | Trigger scripts | Conditional generation of subordinate structures |
-| 9 | Correction scripts | Historical preservation and dependency reconciliation |
-| 10 | Orphan record script | Cascading retirement of invalidated descendants |
-| 11 | Custom functions | Supporting abstractions and calculation mechanisms |
+Surviving files consequently represent different stages of development.
 
-### Selected scripts of particular interest
+Some functionality described here is supported directly by surviving interfaces, embedded Help documentation and exported records. Other features are reconstructed from my recollection of the development process and original demonstration.
 
-```text
-5.000 Record Values From Question - SS Router
+The most complete surviving version has yet to be established.
 
-5.002 Record Value From Question - Correct
+## Institutional discretion
 
-5.003 Record Value From Question - $add
+Institutional identifiers are omitted or anonymized where practical. The clinical problem, design decisions and engineering considerations are the subjects of this retrospective.
 
-6.000 Record Values From Label - SS Router
+No institutional endorsement is implied.
 
-6.001 Record Value From Label - Write
+Demonstration materials intended for public distribution should contain synthetic data. Original development exports containing identifying information are excluded from public distribution.
 
-6.002 Record Value From Label - Correct
-
-6.003 Record Value From Label - $add
-
-7.000 Whack Orphan Records
-
-Create New Repetition From Label
-
-Create New Array-Repetition From Label
-
-Nav to Reflex Label From Label
-
-Nav to Reflex Array From Label
-
-Nav backwards from triggered labels
-
-5.029 Add Array Point Trigger
-```
-
-The DDR permits examination of design intent, source logic and structural relationships.
-
-It does not independently demonstrate runtime correctness.
+This project is presented for historical, educational and engineering purposes. It is not validated for clinical use or human-subject research.
 
 ---
 
-## 19. Design tradeoffs and unresolved engineering questions
+## About this collection
 
-The flexibility of a configurable hierarchical instrument introduces substantial engineering obligations.
+*The Capable Lieutenant* is a professional memoir organized around the problems of the people I have worked with.
 
-Several deserve explicit consideration.
+Across clinical laboratory science, healthcare informatics, research analytics and application development, I have been particularly interested in the distance between what people are trying to accomplish and what their available tools permit them to do.
 
-### Administrative complexity
+> I mapped the terrain between the Customer and The Thing That Would Delight Them.
+>
+> If the terrain was accommodating, I built them a road.
+>
+> If it wasn't, I built them a plane.
 
-A system capable of expressing deeply nested conditional relationships may become difficult for an investigator to configure correctly.
+**Kirk A. Ryan**
 
-An instrument designer requires mechanisms for detecting:
-
-- Unreachable questions.
-- Conflicting trigger conditions.
-- Circular dependencies.
-- Incomplete branches.
-- Ambiguous response definitions.
-- Invalid repetitions.
-
-### Data extraction and statistical analysis
-
-Flexibility during collection can transfer complexity to downstream analysis.
-
-A research application must eventually support reproducible extraction into representations suitable for statistical processing.
-
-For a hierarchical model, this raises questions concerning:
-
-- Flattening policies.
-- Preservation of repetition identifiers.
-- Parent-child relationships.
-- Multiple observational units.
-- Missingness.
-- Inapplicable observations.
-- Historical corrections.
-- Instrument version compatibility.
-
-An instrument that captures complex information successfully must also make that information available for meaningful analysis.
-
-### Historical reconstruction
-
-A complete historical representation may require versioning instrument definitions as well as recorded responses.
-
-Retaining an old answer has limited value if the question, available response categories or triggering conditions have subsequently changed without preserving their prior definitions.
-
-### Transactional integrity
-
-A correction can affect multiple related records.
-
-An interrupted operation must not leave the investigation in a partially corrected state.
-
-A production implementation would require a defined transaction model and recovery strategy.
-
-### Concurrent access
-
-Multiple investigators may need to review or update related information.
-
-Record locking, conflict detection, session isolation and concurrent modification of related structures require deliberate testing.
-
-### Hierarchical limitations
-
-Some clinical relationships are more complicated than a strict parent-child hierarchy.
-
-A single complication may be associated with multiple procedures.
-
-A single corrective intervention may address multiple complications.
-
-A subsequent procedure may revise several earlier interventions simultaneously.
-
-These scenarios introduce many-to-many relationships that warrant additional architectural consideration.
-
-### Long-term maintainability
-
-Equivalent processing pathways at multiple hierarchy levels can introduce duplicated logic and inconsistent behavior.
-
-A contemporary implementation could investigate a unified processing engine operating on generalized response definitions and instances.
-
-These questions form part of the continuing technical interest of the project.
-
----
-
-## 20. Proposed functional validation
-
-The following scenarios illustrate a possible validation strategy for a recovered or reconstructed implementation.
-
-| Test | Scenario | Expected behavior |
-| --- | --- | --- |
-| T01 | Subject reports no previous surgery | No dependent procedure structures generated |
-| T02 | Subject reports one procedure | Appropriate procedure structure instantiated |
-| T03 | Subject reports multiple procedures | Independent procedure instances retained |
-| T04 | Two procedures contain identical complications | Complications retain distinct parent identities |
-| T05 | One complication requires multiple treatments | Independent subordinate repetitions preserved |
-| T06 | Previously negative answer becomes affirmative | Newly applicable branches generated |
-| T07 | Previously affirmative answer becomes negative | Inapplicable dependent records retired |
-| T08 | Parent correction leaves a branch applicable | Relevant existing observations preserved |
-| T09 | Multi-generation correction | Invalid descendants identified and retired |
-| T10 | Operator navigates backward through several levels | Correct parent context restored |
-| T11 | Subject provides incomplete date | Unsupported temporal precision avoided |
-| T12 | Array element activates a trigger | Dependent information associated with the correct array instance |
-| T13 | Correction interrupted during execution | Consistent recoverable state maintained |
-| T14 | Two investigators edit related information | Conflicting changes detected or controlled |
-| T15 | Instrument definition changes during active research | Historical meaning preserved |
-| T16 | Historical data extract requested | Appropriate observation versions reconstructed |
-| T17 | Administrator defines a cyclic trigger | Invalid structure rejected or execution safely bounded |
-| T18 | Large response hierarchy generated | Navigation and correction remain performant |
-
-These are proposed tests.
-
-Their inclusion does not imply that the historical application passed them.
-
----
-
-## 21. Historical context and relationship to REDCap
-
-CAN1903 originated in response to difficulties encountered by a particular research team working within a particular REDCap environment.
-
-The project provided an opportunity to explore alternative approaches to nested repetition, conditional record generation and preservation of clinical relationships.
-
-The development artifact should be interpreted within that historical context.
-
-No claim is made that contemporary REDCap installations, external modules or other research data collection platforms are incapable of addressing comparable requirements.
-
-The enduring technical question concerns the representation of clinical information whose eventual structure cannot be completely anticipated during instrument design.
-
----
-
-## 22. Subsequent relevance
-
-The architectural problem explored in CAN1903 extends beyond clinical research.
-
-Many investigations begin with a known set of general questions and acquire their detailed structure through the information supplied by the subject.
-
-Examples include:
-
-- Patient histories.
-- Adverse event investigations.
-- Equipment failure analysis.
-- Quality assurance investigations.
-- Regulatory assessments.
-- Incident reconstruction.
-- Professional competency evaluation.
-- Evidence-based employment assessment.
-
-In each case, an initial observation may generate additional questions.
-
-Subsequent information may establish relationships that were previously unknown.
-
-Corrections may invalidate earlier conclusions.
-
-The investigation must retain sufficient context to explain how a particular observation or conclusion became part of the record.
-
-### An unexpected connection
-
-Years after developing CAN1903, I began exploring an unrelated question concerning professional recruitment.
-
-Could an extended, evidence-based investigation of a candidate's professional history reveal capabilities and concerns that conventional résumé screening routinely overlooks?
-
-That investigation became the basis of a separate project, Candid_ATE.
-
-During the exploratory assessment, an initial discussion of professional accomplishments prompted additional questions, the recovery of forgotten technical artifacts, subsequent examination of those artifacts and revisions to earlier conclusions.
-
-One of the recovered artifacts was CAN1903 itself.
-
-The structural similarities became apparent.
-
-| Clinical research instrument | Professional assessment |
-| --- | --- |
-| Research subject | Applicant |
-| Clinical event | Professional experience |
-| Parent observation | Initial professional assertion |
-| Reflex question | Investigative follow-up |
-| Repeated observation | Related accomplishments |
-| Supporting clinical documentation | Professional evidence |
-| Corrected observation | Revised factual assertion |
-| Dependent observation | Derived assessment conclusion |
-| Historical validity | Assessment revision history |
-
-The instrument developed to investigate one class of complex histories had become evidence uncovered during the investigation of another.
-
-In both circumstances, the investigator could establish the general subject of the inquiry.
-
-The subject supplied the information that determined the eventual shape of the investigation.
-
----
-
-## 23. Project limitations
-
-CAN1903 is presented as a historical development prototype and architectural work sample.
-
-The following have not been independently established:
-
-- Complete functional coverage.
-- Production deployment.
-- Clinical research validation.
-- Regulatory compliance.
-- Security certification.
-- Concurrent-user reliability.
-- Performance at institutional scale.
-- Compatibility with contemporary FileMaker versions.
-- Completeness of historical documentation.
-- Suitability for the collection of identifiable clinical information.
-
-No clinical decisions should be based upon this historical implementation.
-
-Any future development involving human subjects or protected information would require appropriate institutional authorization, information governance, validation and security review.
-
----
-
-## 24. Why preserve this project?
-
-Software developed in the course of solving an immediate operational problem can outlive the circumstances that prompted its creation.
-
-The original research question, the available development tools and the institutional environment may change.
-
-The design problem may remain.
-
-CAN1903 is preserved because it represents an investigation into several questions that continue to interest me.
-
-How much of an information system must be defined before its users begin supplying information?
-
-How much structure can emerge during the investigation itself?
-
-How should a system preserve the relationships between observations whose existence could not be anticipated?
-
-What happens when an earlier answer changes?
-
-And how much of the apparent simplicity of a dataset is attributable to the simplicity of the phenomenon under examination, rather than the limitations of the instrument used to examine it?
-
----
-
-*Historical application architecture and development by Kirk A. Ryan.*
-
-*Documentation reconstructed from surviving application design materials, historical recollection and AI-assisted examination.*
-
----
-
-> The investigator defines the questions.
 >
 > The subject determines the shape of the investigation.
